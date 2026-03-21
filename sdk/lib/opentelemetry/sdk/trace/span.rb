@@ -37,28 +37,42 @@ module OpenTelemetry
         # @return InstrumentationScope
         alias instrumentation_library instrumentation_scope
 
-        # SpanData-compatible accessors. These delegate to the SpanContext
-        # and are used by exporters when Span is returned directly from
-        # to_span_data (avoiding a SpanData Struct allocation).
+        # SpanData-compatible accessors. These return the span's own fields
+        # directly, avoiding SpanContext creation.
 
         # @return [String] 8-byte binary span ID
         def span_id
-          context.span_id
+          @_span_id
         end
 
         # @return [String] 16-byte binary trace ID
         def trace_id
-          context.trace_id
+          @_trace_id
         end
 
         # @return [TraceFlags]
         def trace_flags
-          context.trace_flags
+          @_trace_flags
         end
 
         # @return [Tracestate]
         def tracestate
-          context.tracestate
+          @_tracestate
+        end
+
+        # Override the API Span's context reader to lazily build SpanContext
+        def context
+          ctx = @context
+          if ctx.equal?(OpenTelemetry::Trace::SpanContext::INVALID)
+            @context = OpenTelemetry::Trace::SpanContext.new(
+              trace_id: @_trace_id,
+              span_id: @_span_id,
+              trace_flags: @_trace_flags,
+              tracestate: @_tracestate
+            )
+          else
+            ctx
+          end
         end
 
         # @return [Boolean] whether the parent span context was remote
@@ -68,12 +82,12 @@ module OpenTelemetry
 
         # @return [String] lowercase hex-encoded span ID
         def hex_span_id
-          context.span_id.unpack1('H*')
+          @_span_id.unpack1('H*')
         end
 
         # @return [String] lowercase hex-encoded trace ID
         def hex_trace_id
-          context.trace_id.unpack1('H*')
+          @_trace_id.unpack1('H*')
         end
 
         # @return [String] lowercase hex-encoded parent span ID
@@ -358,8 +372,12 @@ module OpenTelemetry
         end
 
         # @api private
-        def initialize(context, parent_context, parent_span, name, kind, parent_span_id, span_limits, span_processors, attributes, links, start_timestamp, resource, instrumentation_scope) # rubocop:disable Metrics/MethodLength, Metrics/PerceivedComplexity, Metrics/CyclomaticComplexity
-          super(span_context: context)
+        def initialize(trace_id, span_id, trace_flags, tracestate, parent_context, parent_span, name, kind, parent_span_id, span_limits, span_processors, attributes, links, start_timestamp, resource, instrumentation_scope) # rubocop:disable Metrics/MethodLength, Metrics/PerceivedComplexity, Metrics/CyclomaticComplexity, Metrics/ParameterLists
+          @_trace_id = trace_id
+          @_span_id = span_id
+          @_trace_flags = trace_flags
+          @_tracestate = tracestate
+          super(span_context: OpenTelemetry::Trace::SpanContext::INVALID)
           @mutex = MUTEX_POOL[object_id % MUTEX_POOL_SIZE]
           @name = name
           @kind = kind

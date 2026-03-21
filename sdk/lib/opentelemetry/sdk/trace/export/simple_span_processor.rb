@@ -55,7 +55,7 @@ module OpenTelemetry
           #
           # @param [Span] span the {Span} that just ended.
           def on_finish(span)
-            return unless span.context.trace_flags.sampled?
+            return unless span.trace_flags.sampled?
 
             span_data = span.to_span_data
             @export_buffer ||= [nil]

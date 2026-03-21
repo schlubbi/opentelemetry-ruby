@@ -75,7 +75,7 @@ module OpenTelemetry
 
           # Adds a span to the batch. Thread-safe; may block on lock.
           def on_finish(span)
-            return unless span.context.trace_flags.sampled?
+            return unless span.trace_flags.sampled?
 
             lock do
               reset_on_fork

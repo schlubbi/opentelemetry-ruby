@@ -145,7 +145,6 @@ module OpenTelemetry
           span_id = @id_generator.generate_span_id
           if result.recording? && !@stopped
             trace_flags = result.sampled? ? OpenTelemetry::Trace::TraceFlags::SAMPLED : OpenTelemetry::Trace::TraceFlags::DEFAULT
-            context = OpenTelemetry::Trace::SpanContext.new(trace_id: trace_id, span_id: span_id, trace_flags: trace_flags, tracestate: result.tracestate)
             sampler_attributes = result.attributes
             if sampler_attributes.empty?
               attributes ||= sampler_attributes.dup
@@ -153,7 +152,10 @@ module OpenTelemetry
               attributes = attributes&.merge(sampler_attributes) || sampler_attributes.dup
             end
             Span.new(
-              context,
+              trace_id,
+              span_id,
+              trace_flags,
+              result.tracestate,
               parent_context,
               parent_span,
               name,
