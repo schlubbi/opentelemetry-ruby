@@ -150,9 +150,13 @@ module OpenTelemetry # rubocop:disable Style/Documentation
     # @param [Object] value Object to be stored under key
     # @return [Context]
     def set_value(key, value)
-      new_entries = @entries.dup
-      new_entries[key] = value
-      Context.new(new_entries)
+      if @entries.equal?(EMPTY_ENTRIES)
+        OverlayContext.new(key, value)
+      else
+        new_entries = @entries.dup
+        new_entries[key] = value
+        Context.new(new_entries)
+      end
     end
 
     # Returns a new Context with the current context's entries merged with the
@@ -164,6 +168,35 @@ module OpenTelemetry # rubocop:disable Style/Documentation
     # @return [Context]
     def set_values(values) # rubocop:disable Naming/AccessorMethodName:
       Context.new(@entries.merge(values))
+    end
+
+    # @api private
+    # Lightweight single-entry context that avoids Hash allocation when
+    # overlaying one key-value pair on an empty context (the common case
+    # for Trace.with_span on root spans).
+    class OverlayContext < Context
+      def initialize(key, value) # rubocop:disable Lint/MissingSuper
+        @key = key
+        @overlay_value = value
+      end
+
+      def value(key)
+        key.equal?(@key) ? @overlay_value : nil
+      end
+
+      alias [] value
+
+      def set_value(key, value)
+        if key.equal?(@key)
+          OverlayContext.new(key, value)
+        else
+          Context.new({ @key => @overlay_value, key => value })
+        end
+      end
+
+      def set_values(values)
+        Context.new({ @key => @overlay_value }.merge(values))
+      end
     end
 
     ROOT = empty.freeze
