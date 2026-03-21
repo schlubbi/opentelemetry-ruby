@@ -16,6 +16,11 @@ module OpenTelemetry
       #
       # rubocop:disable Metrics/ClassLength
       class Span < OpenTelemetry::Trace::Span
+        # Shared mutex pool to avoid per-span Mutex allocation.
+        # Spans hash to a pool slot; false sharing is rare and
+        # critical sections are tiny.
+        MUTEX_POOL_SIZE = 32
+        MUTEX_POOL = Array.new(MUTEX_POOL_SIZE) { Mutex.new }.freeze
         DEFAULT_STATUS = OpenTelemetry::Trace::Status.unset
         EMPTY_ATTRIBUTES = {}.freeze
 
@@ -355,7 +360,7 @@ module OpenTelemetry
         # @api private
         def initialize(context, parent_context, parent_span, name, kind, parent_span_id, span_limits, span_processors, attributes, links, start_timestamp, resource, instrumentation_scope) # rubocop:disable Metrics/MethodLength, Metrics/PerceivedComplexity, Metrics/CyclomaticComplexity
           super(span_context: context)
-          @mutex = Mutex.new
+          @mutex = MUTEX_POOL[object_id % MUTEX_POOL_SIZE]
           @name = name
           @kind = kind
           @parent_span_id = parent_span_id.freeze || OpenTelemetry::Trace::INVALID_SPAN_ID
