@@ -23,7 +23,8 @@ module OpenTelemetry
 
         # The following readers are intended for the use of SpanProcessors and
         # should not be considered part of the public interface for instrumentation.
-        attr_reader :name, :status, :kind, :parent_span_id, :start_timestamp, :end_timestamp, :links, :resource, :instrumentation_scope
+        attr_reader :name, :status, :kind, :parent_span_id, :start_timestamp, :end_timestamp, :links, :resource, :instrumentation_scope,
+                   :total_recorded_attributes, :total_recorded_events, :total_recorded_links
 
         # Returns an InstrumentationScope struct, which is backwards compatible with InstrumentationLibrary.
         # @deprecated Please use instrumentation_scope instead.
@@ -31,26 +32,80 @@ module OpenTelemetry
         # @return InstrumentationScope
         alias instrumentation_library instrumentation_scope
 
-        # Return a frozen copy of the current attributes. This is intended for
-        # use of SpanProcessors and should not be considered part of the public
-        # interface for instrumentation.
+        # SpanData-compatible accessors. These delegate to the SpanContext
+        # and are used by exporters when Span is returned directly from
+        # to_span_data (avoiding a SpanData Struct allocation).
+
+        # @return [String] 8-byte binary span ID
+        def span_id
+          context.span_id
+        end
+
+        # @return [String] 16-byte binary trace ID
+        def trace_id
+          context.trace_id
+        end
+
+        # @return [TraceFlags]
+        def trace_flags
+          context.trace_flags
+        end
+
+        # @return [Tracestate]
+        def tracestate
+          context.tracestate
+        end
+
+        # @return [Boolean] whether the parent span context was remote
+        def parent_span_is_remote
+          @parent_span_is_remote
+        end
+
+        # @return [String] lowercase hex-encoded span ID
+        def hex_span_id
+          context.span_id.unpack1('H*')
+        end
+
+        # @return [String] lowercase hex-encoded trace ID
+        def hex_trace_id
+          context.trace_id.unpack1('H*')
+        end
+
+        # @return [String] lowercase hex-encoded parent span ID
+        def hex_parent_span_id
+          @parent_span_id.unpack1('H*')
+        end
+
+        # Return the current attributes. After the span is finished, returns
+        # the frozen attributes directly. Before finish, returns a frozen clone.
+        # This is intended for use of SpanProcessors and should not be considered
+        # part of the public interface for instrumentation.
         #
         # @return [Hash{String => String, Numeric, Boolean, Array<String, Numeric, Boolean>}] may be nil.
         def attributes
-          # Don't bother synchronizing. Access by SpanProcessors is expected to
-          # be serialized.
-          @attributes&.clone.freeze
+          if @ended
+            @attributes
+          else
+            # Don't bother synchronizing. Access by SpanProcessors is expected to
+            # be serialized.
+            @attributes&.clone.freeze
+          end
         end
 
-        # Return a frozen copy of the current events. This is intended for use
-        # of SpanProcessors and should not be considered part of the public
-        # interface for instrumentation.
+        # Return the current events. After the span is finished, returns
+        # the frozen events directly. Before finish, returns a frozen clone.
+        # This is intended for use of SpanProcessors and should not be considered
+        # part of the public interface for instrumentation.
         #
         # @return [Array<Event>] may be nil.
         def events
-          # Don't bother synchronizing. Access by SpanProcessors is expected to
-          # be serialized.
-          @events&.clone.freeze
+          if @ended
+            @events
+          else
+            # Don't bother synchronizing. Access by SpanProcessors is expected to
+            # be serialized.
+            @events&.clone.freeze
+          end
         end
 
         # Return the flag whether this span is recording events
@@ -285,36 +340,16 @@ module OpenTelemetry
 
         # @api private
         #
-        # Returns a SpanData containing a snapshot of the Span fields. It is
-        # assumed that the Span has been finished, and that no further
-        # modifications will be made to the Span.
+        # Returns a snapshot of the Span for export. After the span is
+        # finished, returns self (the Span implements the full SpanData
+        # interface) to avoid allocating a SpanData Struct.
         #
         # This method should be called *only* from a SpanProcessor prior to
         # calling the SpanExporter.
         #
-        # @return [SpanData]
+        # @return [SpanData, Span]
         def to_span_data
-          SpanData.new(
-            @name,
-            @kind,
-            @status,
-            @parent_span_id,
-            @total_recorded_attributes,
-            @total_recorded_events,
-            @total_recorded_links,
-            @start_timestamp,
-            @end_timestamp,
-            @attributes,
-            @links,
-            @events,
-            @resource,
-            @instrumentation_scope,
-            context.span_id,
-            context.trace_id,
-            context.trace_flags,
-            context.tracestate,
-            @parent_span_is_remote
-          )
+          self
         end
 
         # @api private
