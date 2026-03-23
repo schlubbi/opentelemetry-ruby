@@ -16,6 +16,11 @@ module OpenTelemetry
       #
       # rubocop:disable Metrics/ClassLength
       class Span < OpenTelemetry::Trace::Span
+        # Shared mutex pool to avoid per-span Mutex allocation.
+        # Spans hash to a pool slot; false sharing is rare and
+        # critical sections are tiny.
+        MUTEX_POOL_SIZE = 32
+        MUTEX_POOL = Array.new(MUTEX_POOL_SIZE) { Mutex.new }.freeze
         DEFAULT_STATUS = OpenTelemetry::Trace::Status.unset
         EMPTY_ATTRIBUTES = {}.freeze
 
@@ -23,7 +28,8 @@ module OpenTelemetry
 
         # The following readers are intended for the use of SpanProcessors and
         # should not be considered part of the public interface for instrumentation.
-        attr_reader :name, :status, :kind, :parent_span_id, :start_timestamp, :end_timestamp, :links, :resource, :instrumentation_scope
+        attr_reader :name, :status, :kind, :parent_span_id, :start_timestamp, :end_timestamp, :links, :resource, :instrumentation_scope,
+                   :total_recorded_attributes, :total_recorded_events, :total_recorded_links
 
         # Returns an InstrumentationScope struct, which is backwards compatible with InstrumentationLibrary.
         # @deprecated Please use instrumentation_scope instead.
@@ -31,26 +37,94 @@ module OpenTelemetry
         # @return InstrumentationScope
         alias instrumentation_library instrumentation_scope
 
-        # Return a frozen copy of the current attributes. This is intended for
-        # use of SpanProcessors and should not be considered part of the public
-        # interface for instrumentation.
+        # SpanData-compatible accessors. These return the span's own fields
+        # directly, avoiding SpanContext creation.
+
+        # @return [String] 8-byte binary span ID
+        def span_id
+          @_span_id
+        end
+
+        # @return [String] 16-byte binary trace ID
+        def trace_id
+          @_trace_id
+        end
+
+        # @return [TraceFlags]
+        def trace_flags
+          @_trace_flags
+        end
+
+        # @return [Tracestate]
+        def tracestate
+          @_tracestate
+        end
+
+        # Override the API Span's context reader to lazily build SpanContext
+        def context
+          ctx = @context
+          if ctx.equal?(OpenTelemetry::Trace::SpanContext::INVALID)
+            @context = OpenTelemetry::Trace::SpanContext.new(
+              trace_id: @_trace_id,
+              span_id: @_span_id,
+              trace_flags: @_trace_flags,
+              tracestate: @_tracestate
+            )
+          else
+            ctx
+          end
+        end
+
+        # @return [Boolean] whether the parent span context was remote
+        def parent_span_is_remote
+          @parent_span_is_remote
+        end
+
+        # @return [String] lowercase hex-encoded span ID
+        def hex_span_id
+          @_span_id.unpack1('H*')
+        end
+
+        # @return [String] lowercase hex-encoded trace ID
+        def hex_trace_id
+          @_trace_id.unpack1('H*')
+        end
+
+        # @return [String] lowercase hex-encoded parent span ID
+        def hex_parent_span_id
+          @parent_span_id.unpack1('H*')
+        end
+
+        # Return the current attributes. After the span is finished, returns
+        # the frozen attributes directly. Before finish, returns a frozen clone.
+        # This is intended for use of SpanProcessors and should not be considered
+        # part of the public interface for instrumentation.
         #
         # @return [Hash{String => String, Numeric, Boolean, Array<String, Numeric, Boolean>}] may be nil.
         def attributes
-          # Don't bother synchronizing. Access by SpanProcessors is expected to
-          # be serialized.
-          @attributes&.clone.freeze
+          if @ended
+            @attributes
+          else
+            # Don't bother synchronizing. Access by SpanProcessors is expected to
+            # be serialized.
+            @attributes&.clone.freeze
+          end
         end
 
-        # Return a frozen copy of the current events. This is intended for use
-        # of SpanProcessors and should not be considered part of the public
-        # interface for instrumentation.
+        # Return the current events. After the span is finished, returns
+        # the frozen events directly. Before finish, returns a frozen clone.
+        # This is intended for use of SpanProcessors and should not be considered
+        # part of the public interface for instrumentation.
         #
         # @return [Array<Event>] may be nil.
         def events
-          # Don't bother synchronizing. Access by SpanProcessors is expected to
-          # be serialized.
-          @events&.clone.freeze
+          if @ended
+            @events
+          else
+            # Don't bother synchronizing. Access by SpanProcessors is expected to
+            # be serialized.
+            @events&.clone.freeze
+          end
         end
 
         # Return the flag whether this span is recording events
@@ -285,42 +359,26 @@ module OpenTelemetry
 
         # @api private
         #
-        # Returns a SpanData containing a snapshot of the Span fields. It is
-        # assumed that the Span has been finished, and that no further
-        # modifications will be made to the Span.
+        # Returns a snapshot of the Span for export. After the span is
+        # finished, returns self (the Span implements the full SpanData
+        # interface) to avoid allocating a SpanData Struct.
         #
         # This method should be called *only* from a SpanProcessor prior to
         # calling the SpanExporter.
         #
-        # @return [SpanData]
+        # @return [SpanData, Span]
         def to_span_data
-          SpanData.new(
-            @name,
-            @kind,
-            @status,
-            @parent_span_id,
-            @total_recorded_attributes,
-            @total_recorded_events,
-            @total_recorded_links,
-            @start_timestamp,
-            @end_timestamp,
-            @attributes,
-            @links,
-            @events,
-            @resource,
-            @instrumentation_scope,
-            context.span_id,
-            context.trace_id,
-            context.trace_flags,
-            context.tracestate,
-            @parent_span_is_remote
-          )
+          self
         end
 
         # @api private
-        def initialize(context, parent_context, parent_span, name, kind, parent_span_id, span_limits, span_processors, attributes, links, start_timestamp, resource, instrumentation_scope) # rubocop:disable Metrics/MethodLength, Metrics/PerceivedComplexity, Metrics/CyclomaticComplexity
-          super(span_context: context)
-          @mutex = Mutex.new
+        def initialize(trace_id, span_id, trace_flags, tracestate, parent_context, parent_span, name, kind, parent_span_id, span_limits, span_processors, attributes, links, start_timestamp, resource, instrumentation_scope) # rubocop:disable Metrics/MethodLength, Metrics/PerceivedComplexity, Metrics/CyclomaticComplexity, Metrics/ParameterLists
+          @_trace_id = trace_id
+          @_span_id = span_id
+          @_trace_flags = trace_flags
+          @_tracestate = tracestate
+          super(span_context: OpenTelemetry::Trace::SpanContext::INVALID)
+          @mutex = MUTEX_POOL[object_id % MUTEX_POOL_SIZE]
           @name = name
           @kind = kind
           @parent_span_id = parent_span_id.freeze || OpenTelemetry::Trace::INVALID_SPAN_ID

@@ -55,10 +55,15 @@ module OpenTelemetry
           #
           # @param [Span] span the {Span} that just ended.
           def on_finish(span)
-            return unless span.context.trace_flags.sampled?
+            return unless span.trace_flags.sampled?
 
-            @span_exporter&.export([span.to_span_data])
+            span_data = span.to_span_data
+            @export_buffer ||= [nil]
+            @export_buffer[0] = span_data
+            @span_exporter&.export(@export_buffer)
+            @export_buffer[0] = nil
           rescue => e # rubocop:disable Style/RescueStandardError
+            @export_buffer[0] = nil if @export_buffer
             OpenTelemetry.handle_error(exception: e, message: 'unexpected error in span.on_finish')
           end
 

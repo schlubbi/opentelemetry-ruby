@@ -17,6 +17,7 @@ module OpenTelemetry
           def initialize(decision:, description:)
             @decision = decision
             @description = description
+            @default_result = Result.new(decision: @decision, tracestate: OpenTelemetry::Trace::Tracestate::DEFAULT)
           end
 
           def ==(other)
@@ -27,7 +28,12 @@ module OpenTelemetry
           #
           # See {Samplers}.
           def should_sample?(trace_id:, parent_context:, links:, name:, kind:, attributes:)
-            Result.new(decision: @decision, tracestate: OpenTelemetry::Trace.current_span(parent_context).context.tracestate)
+            tracestate = OpenTelemetry::Trace.current_span(parent_context).context.tracestate
+            if tracestate.equal?(OpenTelemetry::Trace::Tracestate::DEFAULT)
+              @default_result
+            else
+              Result.new(decision: @decision, tracestate: tracestate)
+            end
           end
 
           protected
