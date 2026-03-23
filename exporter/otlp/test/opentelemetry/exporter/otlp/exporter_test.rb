@@ -812,16 +812,16 @@ describe OpenTelemetry::Exporter::OTLP::Exporter do
     let(:resource) { OpenTelemetry::SDK::Resources::Resource.create('service.name' => 'test-service') }
     let(:instrumentation_scope) { OpenTelemetry::SDK::InstrumentationScope.new('test-lib', '1.0.0') }
 
-    describe 'build_span_flags' do
+    describe 'compute_span_flags' do
       it 'sets flags to HAS_IS_REMOTE for local parent span context' do
-        flags = exporter.send(:build_span_flags, false, OpenTelemetry::Trace::TraceFlags::DEFAULT)
+        flags = exporter.send(:compute_span_flags, false, OpenTelemetry::Trace::TraceFlags::DEFAULT)
         _(flags).must_equal(
           Opentelemetry::Proto::Trace::V1::SpanFlags::SPAN_FLAGS_CONTEXT_HAS_IS_REMOTE_MASK
         )
       end
 
       it 'sets flags to HAS_IS_REMOTE | IS_REMOTE for remote parent span context' do
-        flags = exporter.send(:build_span_flags, true, OpenTelemetry::Trace::TraceFlags::DEFAULT)
+        flags = exporter.send(:compute_span_flags, true, OpenTelemetry::Trace::TraceFlags::DEFAULT)
         _(flags).must_equal(
           Opentelemetry::Proto::Trace::V1::SpanFlags::SPAN_FLAGS_CONTEXT_HAS_IS_REMOTE_MASK |
           Opentelemetry::Proto::Trace::V1::SpanFlags::SPAN_FLAGS_CONTEXT_IS_REMOTE_MASK
@@ -829,7 +829,7 @@ describe OpenTelemetry::Exporter::OTLP::Exporter do
       end
 
       it 'preserves base trace flags' do
-        flags = exporter.send(:build_span_flags, false, OpenTelemetry::Trace::TraceFlags::SAMPLED)
+        flags = exporter.send(:compute_span_flags, false, OpenTelemetry::Trace::TraceFlags::SAMPLED)
         _(flags).must_equal(
           0x01 |
           Opentelemetry::Proto::Trace::V1::SpanFlags::SPAN_FLAGS_CONTEXT_HAS_IS_REMOTE_MASK
@@ -837,10 +837,12 @@ describe OpenTelemetry::Exporter::OTLP::Exporter do
       end
     end
 
-    describe 'as_otlp_span with flags' do
+    describe 'encode span with flags' do
       it 'sets flags to HAS_IS_REMOTE for local parent span context' do
         span_data = create_span_data(parent_span_is_remote: false)
-        span = exporter.send(:as_otlp_span, span_data)
+        encoded_data = exporter.send(:encode, [span_data])
+        decoded = Opentelemetry::Proto::Collector::Trace::V1::ExportTraceServiceRequest.decode(encoded_data)
+        span = decoded.resource_spans.first.scope_spans.first.spans.first
         _(span.flags).must_equal(
           Opentelemetry::Proto::Trace::V1::SpanFlags::SPAN_FLAGS_CONTEXT_HAS_IS_REMOTE_MASK
         )
@@ -848,7 +850,9 @@ describe OpenTelemetry::Exporter::OTLP::Exporter do
 
       it 'sets flags to HAS_IS_REMOTE | IS_REMOTE for remote parent span context' do
         span_data = create_span_data(parent_span_is_remote: true)
-        span = exporter.send(:as_otlp_span, span_data)
+        encoded_data = exporter.send(:encode, [span_data])
+        decoded = Opentelemetry::Proto::Collector::Trace::V1::ExportTraceServiceRequest.decode(encoded_data)
+        span = decoded.resource_spans.first.scope_spans.first.spans.first
         _(span.flags).must_equal(
           Opentelemetry::Proto::Trace::V1::SpanFlags::SPAN_FLAGS_CONTEXT_HAS_IS_REMOTE_MASK |
           Opentelemetry::Proto::Trace::V1::SpanFlags::SPAN_FLAGS_CONTEXT_IS_REMOTE_MASK
@@ -856,12 +860,14 @@ describe OpenTelemetry::Exporter::OTLP::Exporter do
       end
     end
 
-    describe 'as_otlp_span with link flags' do
+    describe 'encode span with link flags' do
       it 'sets link flags to HAS_IS_REMOTE for local link context' do
         local_span_context = OpenTelemetry::Trace::SpanContext.new(trace_id: trace_id, span_id: parent_span_id, remote: false)
         local_link = create_link(local_span_context)
         span_data = create_span_data(links: [local_link])
-        span = exporter.send(:as_otlp_span, span_data)
+        encoded_data = exporter.send(:encode, [span_data])
+        decoded = Opentelemetry::Proto::Collector::Trace::V1::ExportTraceServiceRequest.decode(encoded_data)
+        span = decoded.resource_spans.first.scope_spans.first.spans.first
         _(span.links.first.flags).must_equal(
           Opentelemetry::Proto::Trace::V1::SpanFlags::SPAN_FLAGS_CONTEXT_HAS_IS_REMOTE_MASK
         )
@@ -871,7 +877,9 @@ describe OpenTelemetry::Exporter::OTLP::Exporter do
         remote_span_context = OpenTelemetry::Trace::SpanContext.new(trace_id: trace_id, span_id: parent_span_id, remote: true)
         remote_link = create_link(remote_span_context)
         span_data = create_span_data(links: [remote_link])
-        span = exporter.send(:as_otlp_span, span_data)
+        encoded_data = exporter.send(:encode, [span_data])
+        decoded = Opentelemetry::Proto::Collector::Trace::V1::ExportTraceServiceRequest.decode(encoded_data)
+        span = decoded.resource_spans.first.scope_spans.first.spans.first
         _(span.links.first.flags).must_equal(
           Opentelemetry::Proto::Trace::V1::SpanFlags::SPAN_FLAGS_CONTEXT_HAS_IS_REMOTE_MASK |
           Opentelemetry::Proto::Trace::V1::SpanFlags::SPAN_FLAGS_CONTEXT_IS_REMOTE_MASK
