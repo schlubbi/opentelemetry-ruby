@@ -6,6 +6,13 @@
 
 require 'test_helper'
 
+# Load protobuf library (development dependency) for byte-equivalence verification
+require 'google/rpc/status_pb'
+require 'opentelemetry/proto/common/v1/common_pb'
+require 'opentelemetry/proto/resource/v1/resource_pb'
+require 'opentelemetry/proto/trace/v1/trace_pb'
+require 'opentelemetry/proto/collector/trace/v1/trace_service_pb'
+
 # Verifies that FastEncoder produces byte-identical output to the
 # protobuf library. This test guards against proto schema changes —
 # if field numbers or types change in the .proto files, this test

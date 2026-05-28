@@ -9,13 +9,8 @@ require 'opentelemetry/sdk'
 require 'net/http'
 require 'zlib'
 
-require 'google/rpc/status_pb'
-
-require 'opentelemetry/proto/common/v1/common_pb'
-require 'opentelemetry/proto/resource/v1/resource_pb'
-require 'opentelemetry/proto/trace/v1/trace_pb'
-require 'opentelemetry/proto/collector/trace/v1/trace_service_pb'
 require 'opentelemetry/exporter/otlp/fast_encoders'
+require 'opentelemetry/exporter/otlp/status_decoder'
 
 module OpenTelemetry
   module Exporter
@@ -221,12 +216,9 @@ module OpenTelemetry
         end
 
         def log_status(body)
-          status = Google::Rpc::Status.decode(body)
-          details = status.details.map do |detail|
-            klass_or_nil = ::Google::Protobuf::DescriptorPool.generated_pool.lookup(detail.type_name).msgclass
-            detail.unpack(klass_or_nil) if klass_or_nil
-          end.compact
-          OpenTelemetry.handle_error(message: "OTLP exporter received rpc.Status{message=#{status.message}, details=#{details}} for uri=#{@uri}")
+          status = StatusDecoder.decode(body)
+          detail_strs = status.details.map { |d| "#{d.type_url}(#{d.value.bytesize} bytes)" }
+          OpenTelemetry.handle_error(message: "OTLP exporter received rpc.Status{message=#{status.message}, details=#{detail_strs}} for uri=#{@uri}")
         rescue StandardError => e
           OpenTelemetry.handle_error(exception: e, message: 'unexpected error decoding rpc.Status in OTLP::Exporter#log_status')
         end
