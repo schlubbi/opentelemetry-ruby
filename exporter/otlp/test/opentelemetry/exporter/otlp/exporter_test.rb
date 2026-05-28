@@ -6,6 +6,11 @@
 require 'test_helper'
 require 'google/protobuf/wrappers_pb'
 require 'google/protobuf/well_known_types'
+require 'google/rpc/status_pb'
+require 'opentelemetry/proto/common/v1/common_pb'
+require 'opentelemetry/proto/resource/v1/resource_pb'
+require 'opentelemetry/proto/trace/v1/trace_pb'
+require 'opentelemetry/proto/collector/trace/v1/trace_service_pb'
 
 describe OpenTelemetry::Exporter::OTLP::Exporter do
   SUCCESS = OpenTelemetry::SDK::Trace::Export::SUCCESS
@@ -451,7 +456,7 @@ describe OpenTelemetry::Exporter::OTLP::Exporter do
       stub_request(:post, 'http://localhost:4318/v1/traces').to_return(status: 200)
       span_data = OpenTelemetry::TestHelpers.create_span_data
 
-      Opentelemetry::Proto::Collector::Trace::V1::ExportTraceServiceRequest.stub(:encode, ->(_) { raise 'a little hell' }) do
+      OpenTelemetry::Exporter::OTLP::FastEncoder.stub(:encode, ->(_) { raise 'a little hell' }) do
         _(exporter.export([span_data], timeout: 1)).must_equal(FAILURE)
       end
 
@@ -534,7 +539,7 @@ describe OpenTelemetry::Exporter::OTLP::Exporter do
       result = exporter.export([span_data])
 
       _(log_stream.string).must_match(
-        /ERROR -- : OpenTelemetry error: OTLP exporter received rpc.Status{message=bad request, details=\[.*you are a bad request.*\]}/
+        /ERROR -- : OpenTelemetry error: OTLP exporter received rpc.Status{message=bad request, details=\["type.googleapis.com\/google.protobuf.StringValue\(\d+ bytes\)"\]}/
       )
 
       _(result).must_equal(FAILURE)
